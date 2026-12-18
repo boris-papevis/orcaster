@@ -1,0 +1,12 @@
+.git
+node_modules
+dist
+coverage
+data
+.env
+.env.*
+config.yaml
+config.local.yaml
+deploy/asterisk/generated
+docs
+test

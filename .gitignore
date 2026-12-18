@@ -1,0 +1,33 @@
+# Dependencies & build
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Runtime state & logs
+data/
+state.json
+state.json.tmp
+*.lock
+*.log
+tmp/
+.cache/
+
+# Secrets & local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+config.yaml
+config.local.yaml
+deploy/asterisk/generated/
+
+# OS & editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json

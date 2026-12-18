@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+      - run: npm audit --omit=dev
+      - name: Check core dependency boundary
+        run: |
+          if grep -rnE "from ['\"][^'\"]*(asterisk|voice)" src/tools.ts src/store.ts src/exec.ts src/harnesses/; then
+            echo "Dependency boundary violation"
+            exit 1
+          fi
+      - name: Build Docker image & check flock single-instance lock
+        run: |
+          docker build -f deploy/Dockerfile -t orcaster:ci .
+          docker run --rm --entrypoint sh orcaster:ci -c 'test "$(id -u)" != "0" && flock -n /data/orcaster.lock sh -c "! flock -n /data/orcaster.lock true"'

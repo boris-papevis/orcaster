@@ -1,0 +1,22 @@
+[Unit]
+Description=Orcaster Voice AI Gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=orcaster
+Group=orcaster
+WorkingDirectory=/opt/orcaster
+EnvironmentFile=/opt/orcaster/.env
+ExecStart=/usr/bin/flock -n /var/lib/orcaster/orcaster.lock /usr/bin/node /opt/orcaster/dist/index.js
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/orcaster
+
+[Install]
+WantedBy=multi-user.target

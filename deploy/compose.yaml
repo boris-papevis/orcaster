@@ -1,0 +1,81 @@
+# Isolated Docker bridge network deployment with explicit host-bound port forwarding.
+# Run `npm run init` first, then `docker compose --env-file .env -f deploy/compose.yaml up -d`
+# (or `... up -d asterisk` + `npm start` on the host for Variant A).
+#
+# Security: Asterisk & Orcaster live on dedicated `orcaster-net`. Host port publishes are
+# strictly scoped to SIP_BIND_ADDRESS (private VPN/LAN IP, never 0.0.0.0) and 127.0.0.1.
+# Still block SIP/RTP on your host's public interface via firewall.
+#
+# Pinned multi-arch (amd64 + arm64) Asterisk 22.12.0 LTS (includes chan_websocket.so,
+# res_websocket_client.so, codec_g722.so, codec_opus.so).
+
+networks:
+  orcaster-net:
+    driver: bridge
+
+services:
+  asterisk:
+    image: ${ASTERISK_IMAGE:-andrius/asterisk:22.12.0_debian-trixie@sha256:aa8b3aedefae40a31ed9d5d7c5c6607b9abdd6175f1337d0fc171558702ffb27}
+    restart: unless-stopped
+    networks: [orcaster-net]
+    extra_hosts:
+      # Lets Asterisk reach `ws://host.docker.internal:8766` when Orcaster runs on the host (Variant A).
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${SIP_BIND_ADDRESS:-127.0.0.1}:${SIP_PORT:-5060}:${SIP_PORT:-5060}/tcp"
+      - "${SIP_BIND_ADDRESS:-127.0.0.1}:${RTP_PORT_START:-10000}-${RTP_PORT_END:-10020}:${RTP_PORT_START:-10000}-${RTP_PORT_END:-10020}/udp"
+      - "127.0.0.1:${ARI_PORT:-8088}:${ARI_PORT:-8088}/tcp"
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE, SETUID, SETGID]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "su -s /bin/sh asterisk -c 'asterisk -rx \"pjsip show transports\"' | grep -q transport-private"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    volumes:
+      - ./asterisk/generated/pjsip.conf:/etc/asterisk/pjsip.conf:ro
+      - ./asterisk/generated/extensions.conf:/etc/asterisk/extensions.conf:ro
+      - ./asterisk/generated/rtp.conf:/etc/asterisk/rtp.conf:ro
+      - ./asterisk/generated/http.conf:/etc/asterisk/http.conf:ro
+      - ./asterisk/generated/ari.conf:/etc/asterisk/ari.conf:ro
+      - ./asterisk/generated/websocket_client.conf:/etc/asterisk/websocket_client.conf:ro
+
+  # Variant B (full Docker): start both services together.
+  # In config.yaml set ari_url: http://asterisk:8088, media_ws_host: 0.0.0.0, media_ws_uri: ws://orcaster:8766.
+  orcaster:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    init: true
+    networks: [orcaster-net]
+    extra_hosts:
+      # Lets the container reach a paired `orca serve` running on the host.
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:${ORCASTER_HEALTH_PORT:-8765}:${ORCASTER_HEALTH_PORT:-8765}/tcp"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=16m
+    env_file:
+      - ../.env
+    environment:
+      - ORCASTER_CONFIG=/app/config.yaml
+      - ORCASTER_DATA_DIR=/data
+      # Forward API keys from the host shell when exported (falls back to ../.env otherwise).
+      - OPENAI_API_KEY
+      - GEMINI_API_KEY
+    volumes:
+      # Mount the data DIRECTORY (not state.json) so atomic rename and CLI pairing state persist.
+      - ../data:/data
+      - ../config.yaml:/app/config.yaml:ro
+      # Variant B with Orca CLI: mount a Linux `orca-ide` binary read-only (never a host $HOME):
+      # - /path/to/linux/orca-ide:/usr/local/bin/orca-ide:ro
+    depends_on:
+      - asterisk
