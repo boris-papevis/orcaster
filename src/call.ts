@@ -74,7 +74,7 @@ function emptyUsage(): VoiceUsage {
   };
 }
 
-const WRITE_TOOLS = new Set(['send_task', 'steer', 'cancel', 'select_project']);
+const WRITE_TOOLS = new Set(['send_task', 'steer', 'cancel', 'select_project', 'end_call']);
 const DEDUP_WINDOW_MS = 15_000;
 const ACTIVE_POLL_MS = 4_000;
 
@@ -817,6 +817,7 @@ export class CallController {
         }
 
         case 'end_call': {
+          call.writesThisTurn += 1;
           call.endingAfterTurn = true;
           if (call.endCallTimer) clearTimeout(call.endCallTimer);
           call.endCallTimer = setTimeout(() => {

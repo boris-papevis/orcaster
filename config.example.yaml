@@ -2,13 +2,14 @@
 # Never put passwords or API keys here; store secrets in .env (see .env.example).
 
 sip:
-  bind_address: "10.0.0.10"        # Private VPN or LAN IP (never 0.0.0.0)
+  bind_address: "10.0.0.10"        # Private VPN, LAN, or loopback IP (never 0.0.0.0 or public IP)
   port: 5060
   extension: "100"
   # Optional extra SIP extensions that pre-focus a specific bot or target on answer:
   # direct_extensions:
   #   "101": "primary-orca/bot:ops"
-  transport: "tcp"                 # tcp (inside encrypted VPN) or tls (plain LAN)
+  transport: "tcp"                 # tcp (inside encrypted VPN) or tls (plain LAN; requires server.crt & server.key)
+  # tls_keys_dir: "./deploy/asterisk/keys" # optional override for TLS cert/key directory
   codecs: ["g722", "opus"]         # g722 works on ARM64; opus optional on x86_64
   allowed_endpoints: ["owner-phone"]
   max_concurrent_calls: 1
@@ -20,7 +21,6 @@ sip:
 
 asterisk:
   network_mode: "bridge"           # bridge (dedicated Docker network + port forwarding) or host (Linux only)
-  # Variant A (Asterisk in Docker, Orcaster on host):
   ari_url: "http://127.0.0.1:8088"
   ari_app: "orcaster"
   ari_username: "orcaster"
@@ -28,10 +28,6 @@ asterisk:
   media_ws_port: 8766
   media_ws_client_id: "orcaster_media_ws"
   media_ws_uri: "ws://host.docker.internal:8766"
-  # Variant B (both in Docker on orcaster-net): change the 3 lines above to:
-  # ari_url: "http://asterisk:8088"
-  # media_ws_host: "0.0.0.0"       # internal to orcaster-net only; port 8766 is not published on the host
-  # media_ws_uri: "ws://orcaster:8766"
 
 voice:
   provider: "mock"                 # openai-ws | gemini-ws | mock

@@ -33,16 +33,34 @@ describe('configSchema', () => {
     expect(cfg.security.media_token_ttl_seconds).toBe(5);
   });
 
-  it('rejects wildcard bind addresses (0.0.0.0 / ::) and UDP transport', () => {
-    const c1 = baseConfig();
-    c1.sip.bind_address = '0.0.0.0';
-    expect(() => configSchema.parse(c1)).toThrow();
+  it('rejects wildcard/public bind addresses, non-loopback plaintext codex WS, and UDP transport', () => {
+    for (const badIp of ['0.0.0.0', '::', '203.0.113.5', '8.8.8.8', '2001:db8::1']) {
+      const c = baseConfig();
+      c.sip.bind_address = badIp;
+      expect(() => configSchema.parse(c)).toThrow();
+    }
 
-    const c2 = baseConfig();
-    c2.sip.bind_address = '::';
-    expect(() => configSchema.parse(c2)).toThrow();
+    for (const goodIp of ['10.0.0.10', '172.16.0.5', '192.168.1.20', '100.64.10.2', '127.0.0.1', '::1', 'fd00::1']) {
+      const c = baseConfig();
+      c.sip.bind_address = goodIp;
+      expect(() => configSchema.parse(c)).not.toThrow();
+    }
 
     expect(() => configSchema.parse({ ...baseConfig(), sip: { ...baseConfig().sip, transport: 'udp' } })).toThrow();
+
+    // codex harness allows ws:// only on loopback and requires wss:// off loopback.
+    expect(() =>
+      configSchema.parse({
+        ...baseConfig(),
+        harnesses: [{ id: 'c', type: 'codex', endpoint: 'ws://127.0.0.1:8765', allowed_projects: ['app'] }],
+      }),
+    ).not.toThrow();
+    expect(() =>
+      configSchema.parse({
+        ...baseConfig(),
+        harnesses: [{ id: 'c', type: 'codex', endpoint: 'ws://10.0.0.10:8765', allowed_projects: ['app'] }],
+      }),
+    ).toThrow();
   });
 
   it('rejects empty allowed_endpoints, wildcard IDs, unknown keys, and zero timeouts', () => {
@@ -110,13 +128,16 @@ describe('configSchema', () => {
     });
     expect(gSecrets.geminiApiKey).toBe('gk');
 
-    // media_ws_host 0.0.0.0 is allowed only in isolated bridge mode (not host mode).
+    // media_ws_host must always be a private/loopback IP (never 0.0.0.0 or public IP).
     expect(() =>
       configSchema.parse({ ...baseConfig(), asterisk: { network_mode: 'bridge', media_ws_host: '0.0.0.0' } }),
-    ).not.toThrow();
+    ).toThrow();
     expect(() =>
       configSchema.parse({ ...baseConfig(), asterisk: { network_mode: 'host', media_ws_host: '0.0.0.0' } }),
     ).toThrow();
+    expect(() =>
+      configSchema.parse({ ...baseConfig(), asterisk: { network_mode: 'bridge', media_ws_host: '127.0.0.1' } }),
+    ).not.toThrow();
 
     // loadDotEnv preserves exported env vars, ignores empty .env entries, and fills empty env vars.
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orcaster-env-'));

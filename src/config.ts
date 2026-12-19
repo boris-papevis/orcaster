@@ -14,14 +14,43 @@ const projectScopeSchema = z
     'must be "*" or a non-empty name without leading "-" or control characters',
   );
 
+function isPrivateOrLocalIp(ip: string): boolean {
+  const ver = isIP(ip);
+  if (ver === 4) {
+    const parts = ip.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+    const [a, b] = parts as [number, number, number, number];
+    if (a === 10) return true; // RFC 1918
+    if (a === 127) return true; // Loopback
+    if (a === 172 && b >= 16 && b <= 31) return true; // RFC 1918
+    if (a === 192 && b === 168) return true; // RFC 1918
+    if (a === 100 && b >= 64 && b <= 127) return true; // RFC 6598 CGNAT / private VPN overlays
+    if (a === 169 && b === 254) return true; // Link-local
+    return false;
+  }
+  if (ver === 6) {
+    const lower = ip.toLowerCase();
+    if (lower === '::1') return true; // Loopback
+    if (/^f[cd][0-9a-f]{2}:/.test(lower)) return true; // RFC 4193 ULA (fc00::/7)
+    if (/^fe[89ab][0-9a-f]:/.test(lower)) return true; // Link-local (fe80::/10)
+    return false;
+  }
+  return false;
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const h = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1';
+}
+
 const ipLiteralSchema = z
   .string()
   .min(1)
   .refine((v) => isIP(v) !== 0, 'must be a valid IPv4 or IPv6 literal');
 
 const bindAddressSchema = ipLiteralSchema.refine(
-  (v) => v !== '0.0.0.0' && v !== '::',
-  'wildcard bind address (0.0.0.0 / ::) is forbidden',
+  (v) => isPrivateOrLocalIp(v),
+  'must be a private, VPN, or loopback IP address (wildcard and public binds are forbidden)',
 );
 
 const harnessSchema = z
@@ -44,6 +73,8 @@ const harnessSchema = z
     if (h.type === 'codex') {
       if (!h.endpoint || (!h.endpoint.startsWith('ws://') && !h.endpoint.startsWith('wss://'))) {
         ctx.addIssue({ code: 'custom', message: 'codex harness requires ws:// or wss:// endpoint' });
+      } else if (h.endpoint.startsWith('ws://') && !isLoopbackHost(new URL(h.endpoint).hostname)) {
+        ctx.addIssue({ code: 'custom', message: 'codex harness requires wss:// for non-loopback endpoints' });
       }
     }
   });
@@ -57,6 +88,7 @@ export const configSchema = z
         extension: z.string().regex(/^[0-9]{2,8}$/).default('100'),
         direct_extensions: z.record(z.string().regex(/^[0-9]{2,8}$/), z.string().min(1)).default({}),
         transport: z.enum(['tcp', 'tls']).default('tcp'),
+        tls_keys_dir: z.string().min(1).optional(),
         codecs: z.array(z.enum(['g722', 'opus', 'ulaw', 'alaw'])).min(1).default(['g722', 'opus']),
         allowed_endpoints: z.array(safeId).min(1, 'at least one SIP endpoint is required'),
         max_concurrent_calls: z.number().int().min(1).max(4).default(1),
@@ -75,17 +107,12 @@ export const configSchema = z
         ari_url: z.string().url().default('http://127.0.0.1:8088'),
         ari_app: safeId.default('orcaster'),
         ari_username: safeId.default('orcaster'),
-        media_ws_host: ipLiteralSchema.default('127.0.0.1'),
+        media_ws_host: bindAddressSchema.default('127.0.0.1'),
         media_ws_port: z.number().int().min(1024).max(65535).default(8766),
         media_ws_client_id: safeId.default('orcaster_media_ws'),
         media_ws_uri: z.string().url().default('ws://host.docker.internal:8766'),
       })
-      .strict()
-      .superRefine((a, ctx) => {
-        if (a.network_mode === 'host' && (a.media_ws_host === '0.0.0.0' || a.media_ws_host === '::')) {
-          ctx.addIssue({ code: 'custom', message: 'media_ws_host cannot be 0.0.0.0/:: in host network_mode' });
-        }
-      }),
+      .strict(),
     voice: z
       .object({
         provider: z.enum(['openai-ws', 'gemini-ws', 'mock']),

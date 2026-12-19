@@ -85,5 +85,30 @@ describe('orcaster init', () => {
     expect(extenConf.match(/exten => 100,1,/g)).toHaveLength(1);
     expect(extenConf).toContain('exten => 101,1,NoOp(Orcaster inbound call)');
     expect(extenConf).toContain('exten => 102,1,NoOp(Orcaster inbound call)');
+
+    // TLS transport fails closed when cert/key are missing and succeeds once both exist.
+    const tlsDir = path.join(dir, 'tls-keys');
+    fs.writeFileSync(
+      configPath,
+      [
+        'sip:',
+        '  bind_address: "10.0.0.10"',
+        '  transport: "tls"',
+        '  tls_keys_dir: "./tls-keys"',
+        '  allowed_endpoints: ["owner-phone"]',
+        'asterisk: {}',
+        'voice:',
+        '  provider: "mock"',
+        '  model: "mock-1"',
+      ].join('\n'),
+    );
+    expect(() => runInit({ configPath, envPath, outDir })).toThrow(/server\.crt/);
+    fs.mkdirSync(tlsDir, { recursive: true });
+    fs.writeFileSync(path.join(tlsDir, 'server.crt'), 'FAKE-CERT\n', 'utf8');
+    fs.writeFileSync(path.join(tlsDir, 'server.key'), 'FAKE-KEY\n', 'utf8');
+    expect(() => runInit({ configPath, envPath, outDir })).not.toThrow();
+    const pjsipTls = fs.readFileSync(path.join(outDir, 'pjsip.conf'), 'utf8');
+    expect(pjsipTls).toContain('protocol=tls');
+    expect(pjsipTls).toContain('media_encryption=sdes');
   });
 });

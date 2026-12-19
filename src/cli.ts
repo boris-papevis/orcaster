@@ -139,6 +139,7 @@ export function runInit(opts: { configPath: string; envPath: string; outDir: str
     RTP_PORT_START: String(cfg.sip.rtp_port_start),
     RTP_PORT_END: String(cfg.sip.rtp_port_end),
     ARI_PORT: ariPort,
+    ...(cfg.sip.tls_keys_dir ? { ASTERISK_TLS_KEYS_DIR: cfg.sip.tls_keys_dir } : {}),
   };
   let syncedChanged = false;
   for (const [k, v] of Object.entries(synced)) {
@@ -173,10 +174,28 @@ export function runInit(opts: { configPath: string; envPath: string; outDir: str
     geminiApiKey: envMap.get('GEMINI_API_KEY'),
   };
 
+  const tlsKeysDir = cfg.sip.tls_keys_dir
+    ? path.resolve(path.dirname(opts.configPath), cfg.sip.tls_keys_dir)
+    : path.resolve(path.dirname(opts.outDir), 'keys');
+  fs.mkdirSync(tlsKeysDir, { recursive: true });
+  if (cfg.sip.transport === 'tls') {
+    for (const keyFile of ['server.crt', 'server.key']) {
+      const full = path.join(tlsKeysDir, keyFile);
+      if (!fs.existsSync(full) || fs.statSync(full).size === 0) {
+        throw new Error(`sip.transport="tls" requires non-empty ${full} (failing closed; refusing plaintext fallback)`);
+      }
+    }
+  }
+
+  const secretConfigs = new Set(['pjsip.conf', 'ari.conf', 'websocket_client.conf']);
   const rendered = renderAsteriskConfigs(cfg, secrets);
   fs.mkdirSync(opts.outDir, { recursive: true });
   for (const [name, content] of Object.entries(rendered)) {
-    fs.writeFileSync(path.join(opts.outDir, name), content, { encoding: 'utf8', mode: 0o600 });
+    // Use 0o640 for secret-bearing Asterisk configs (readable by container group on Linux without world read) and 0o644 for non-secret configs.
+    fs.writeFileSync(path.join(opts.outDir, name), content, {
+      encoding: 'utf8',
+      mode: secretConfigs.has(name) ? 0o640 : 0o644,
+    });
   }
   return { generatedSecrets };
 }
@@ -194,6 +213,22 @@ async function runDoctor(configPath: string, dataDir: string): Promise<number> {
   } catch (err) {
     report('FAIL', 'config', err instanceof Error ? err.message : String(err));
     return 1;
+  }
+
+  if (cfg.sip.transport === 'tls') {
+    const tlsDir = cfg.sip.tls_keys_dir
+      ? path.resolve(path.dirname(configPath), cfg.sip.tls_keys_dir)
+      : path.resolve('deploy/asterisk/keys');
+    const missing = ['server.crt', 'server.key'].filter((f) => {
+      const p = path.join(tlsDir, f);
+      return !fs.existsSync(p) || fs.statSync(p).size === 0;
+    });
+    if (missing.length > 0) {
+      report('FAIL', 'sip-tls', `missing TLS key material in ${tlsDir}: ${missing.join(', ')}`);
+      failed = true;
+    } else {
+      report('PASS', 'sip-tls', `TLS cert and key present in ${tlsDir} (SRTP SDES enabled)`);
+    }
   }
 
   let secrets: RuntimeSecrets | null = null;

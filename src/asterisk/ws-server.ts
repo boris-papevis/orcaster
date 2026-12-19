@@ -24,7 +24,7 @@ export class MediaWsServer {
   ) {}
 
   async start(): Promise<{ host: string; port: number }> {
-    this.wss = new WebSocketServer({ host: this.host, port: this.port });
+    this.wss = new WebSocketServer({ host: this.host, port: this.port, maxPayload: 64 * 1024 });
     await new Promise<void>((resolve, reject) => {
       this.wss!.once('listening', resolve);
       this.wss!.once('error', reject);
